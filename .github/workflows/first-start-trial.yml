@@ -23,7 +23,6 @@ jobs:
       start: ${{ steps.plan.outputs.start }}
       update: ${{ steps.plan.outputs.update }}
       mix: ${{ steps.plan.outputs.mix }}
-      sign-in: ${{ steps.plan.outputs.sign-in }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,7 +35,6 @@ jobs:
             echo "start=$(jq -c .start trial/plan.json)"
             echo "update=$(jq -c .update trial/plan.json)"
             echo "mix=$(jq -c .mix trial/plan.json)"
-            echo "sign-in=$(jq -r .signIn trial/plan.json)"
             echo "sources=$(git ls-tree -r HEAD | grep -v -e $'\ttrial/' -e $'\t.github/' | shasum -a 256 | cut -c1-20)"
           } | tee -a "$GITHUB_OUTPUT"
       - id: built
@@ -98,7 +96,7 @@ jobs:
         timeout-minutes: 4
       - run: bash trial/installer-test.sh
         timeout-minutes: 5
-      - run: bash trial/first-start.sh "$RUNNER_TEMP"/built/*.zip ${{ matrix.settings }} ${{ needs.build.outputs.sign-in }} ${{ matrix.then }}
+      - run: bash trial/first-start.sh "$RUNNER_TEMP"/built/*.zip ${{ matrix.settings }} ${{ matrix.signIn }} ${{ matrix.then }}
         timeout-minutes: 15
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -1,9 +1,8 @@
 {
-  "signIn": "rehearsal",
   "start": [
-    { "os": "macos-15", "node": "none", "settings": "other", "then": "one" },
-    { "os": "macos-26", "node": "none", "settings": "other", "then": "two" },
-    { "os": "xcode-27", "node": "found", "settings": "none", "then": "" }
+    { "os": "macos-15", "node": "none", "settings": "other", "signIn": "rehearsal", "then": "one" },
+    { "os": "macos-26", "node": "none", "settings": "other", "signIn": "rehearsal", "then": "two" },
+    { "os": "xcode-27", "node": "found", "settings": "none", "signIn": "rehearsal", "then": "" }
   ],
   "update": ["line", "in-app"],
   "mix": ["npx"]
