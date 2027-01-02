@@ -1863,7 +1863,6 @@ private struct MenuBarPanel: View {
                             signedIn: cloudSync.status.connected, sources: store.providers
                         ) {
                             AutomaticStartBanner(
-                                addsClaudeLine: sources.showsClaudeNote,
                                 openSettings: { showPrivacyModeSheet = true },
                                 openSources: {
                                     settingsSection = .sources
@@ -1871,11 +1870,8 @@ private struct MenuBarPanel: View {
                                 },
                                 dismiss: {
                                     startedAutomatically = false
-                                    sources.dismissClaudeNote()
                                 }
                             )
-                        } else if sources.showsClaudeNote {
-                            ClaudeLineBanner(dismiss: sources.dismissClaudeNote)
                         }
                         if !isDemo, currentPrivacyMode == .cloudSync, cloudSync.hasLoadedStatus, !cloudSync.status.connected, !cloudSync.status.signInExpired, !cloudSyncBannerDismissed {
                             CloudSyncWelcomeBanner(
@@ -1947,8 +1943,7 @@ private struct MenuBarPanel: View {
                     provider: provider,
                     merged: store.mergedSources(into: provider.id),
                     alertAtUsed: Double(store.notificationThreshold),
-                    // While the note above says it all, the card has no second button.
-                    offersKeepCurrent: style == .popover || !sources.showsClaudeNote,
+                    offersKeepCurrent: true,
                     openDetails: { page = .detail(provider.id) }
                 )
                 .cardScaled(scale)

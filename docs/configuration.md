@@ -319,10 +319,9 @@ terminal. This is a documented feature: no sign-in is read, and Claude is not
 asked.
 
 **The Mac app adds the line by itself** if Claude Code's settings have no status
-line. It says so first, in a note on **Overview** with **Undo**, and changes the
-file only once that note is on the screen and no window lies over it. It does
-this once: after **Undo**, or when you take the line out or replace it, it is not
-added by itself again. It is also not added by itself
+line. It does this once: after **Undo** under **Sources**, or when you take the
+line out or replace it, it is not added by itself again. It is also not added by
+itself
 
 - if there is a status line already;
 - for a further Claude account, or a folder set with `CLAUDE_CONFIG_DIR`;

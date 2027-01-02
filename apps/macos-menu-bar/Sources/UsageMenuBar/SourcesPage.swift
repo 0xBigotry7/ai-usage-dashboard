@@ -60,65 +60,33 @@ final class SourcesModel: ObservableObject {
     @Published private(set) var checking = false
     // The collector didn't answer, or is a version without /api/sources.
     @Published private(set) var unreported = false
-    // That the note about the line the app added by itself is still up. It lasts
-    // over a restart, until it is dismissed.
-    @Published private var claudeNoteKept: Bool
-    // What came of Undo in that note.
-    @Published private(set) var claudeNoteAnswer: String?
     private var claudeLineRefused = false
+    private var addingClaudeLineByItself = false
     private var readClaudeLines = false
-    private static let claudeNoteKey = "claude.lineNote"
     private var lookedAt: Date?
     private var looking = false
     private let demo: Bool
-    private let defaults: UserDefaults
 
-    init(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo"), defaults: UserDefaults = .standard) {
+    init(demo: Bool = ProcessInfo.processInfo.arguments.contains("--demo")) {
         self.demo = demo
-        self.defaults = defaults
-        claudeNoteKept = !demo && defaults.bool(forKey: Self.claudeNoteKey)
         if demo {
             statuses = demoStatuses()
             claudeLines = demoClaudeLines()
-            claudeNoteKept = demoClaudeLine == "added"
         }
     }
 
-    private func keepClaudeNote(_ kept: Bool) {
-        claudeNoteKept = kept
-        if !demo { defaults.set(kept, forKey: Self.claudeNoteKey) }
-    }
-
-    // Whether Overview has something to say about the line: it is about to be
-    // added, was added, or was just undone.
-    var showsClaudeNote: Bool {
-        guard claudeNoteAnswer == nil, let line = claudeLines["claude"] else { return claudeNoteAnswer != nil }
-        return line.byItself == true || (claudeNoteKept && line.isOn)
-    }
-
-    func dismissClaudeNote() {
-        claudeNoteAnswer = nil
-        keepClaudeNote(false)
-    }
-
     func addClaudeLineByItself() async {
-        guard claudeLines["claude"]?.byItself == true else { return }
-        // Kept first: should the app end here, the note is there again.
-        keepClaudeNote(true)
+        guard !addingClaudeLineByItself, claudeLines["claude"]?.byItself == true else { return }
+        addingClaudeLineByItself = true
+        defer { addingClaudeLineByItself = false }
         guard let line = await askForClaudeLine(["byItself": true], demo: ClaudeLine(state: "on", own: false, heard: false)) else { return }
         // Refused, it is not tried again before the next start.
         claudeLineRefused = !line.isOn
-        keepClaudeNote(line.isOn)
         claudeLines["claude"] = line
     }
 
-    func undoClaudeNote() async {
-        let refused = await setClaudeLine("claude", on: false)
-        claudeNoteAnswer = refused ?? tr("Undone. BurnRings will not add the line again by itself. You can switch it on under Sources.")
-    }
-
-    // At the first answer of the collector, so that the note comes with the
-    // first rings. Later the lines come with the sources.
+    // At the first answer of the collector, so the Claude ring stays current
+    // right away. Later the lines come with the sources.
     func lookForClaudeLines() async {
         guard !demo, !readClaudeLines else { return }
         readClaudeLines = true
@@ -126,6 +94,9 @@ final class SourcesModel: ObservableObject {
               (response as? HTTPURLResponse)?.statusCode == 200,
               let lines = try? JSONDecoder().decode([String: ClaudeLine].self, from: data) else { return }
         take(lines)
+        if claudeLines["claude"]?.byItself == true {
+            await addClaudeLineByItself()
+        }
     }
 
     private func take(_ lines: [String: ClaudeLine]) {
@@ -144,12 +115,10 @@ final class SourcesModel: ObservableObject {
         let played = !on && demoClaudeLine == "changed" ? ClaudeLine(state: "changed", message: changed)
             : ClaudeLine(state: on ? "on" : "off", own: claudeLines[card]?.own, heard: on ? false : nil)
         guard let line = await askForClaudeLine(["card": card, "on": on], demo: played) else { return tr("Connection error") }
-        // Without the right key nothing changed, neither the line nor its note.
+        // Without the right key nothing changed.
         if line.state == "refused" { return line.message.map(trCollectorMessage) }
         // Undone where it was of no use, it is not offered again.
         claudeLines[card] = line.canTurnOn && claudeLines[card]?.idle != nil ? nil : line
-        // Pressed, it needs no note; a refused Undo leaves the note as it is.
-        if card == "claude", on || !line.isOn { dismissClaudeNote() }
         return line.message.map(trCollectorMessage)
     }
 
@@ -226,6 +195,9 @@ final class SourcesModel: ObservableObject {
         do {
             try take(await readReport())
             lookedAt = Date()
+            if claudeLines["claude"]?.byItself == true {
+                await addClaudeLineByItself()
+            }
         } catch {
             NSLog("Source check failed: %@", String(describing: error))
             unreported = true
