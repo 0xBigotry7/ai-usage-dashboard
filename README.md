@@ -22,7 +22,7 @@
 
 - **See the wall before you hit it.** One ring per limit shows what is left, and the card warns you at the alert line you set. The Mac app can also notify you.
 - **Know when it comes back.** A reset countdown on every plan, and one calendar of upcoming resets.
-- **Read-only, with one exception.** If Claude Code has no status line yet, the Mac app [adds one line to its settings](docs/configuration.md#claude-keep-current), so that the Claude ring stays current. It tells you first, and **Undo** takes the line out. BurnRings is not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
+- **Read-only, with one exception.** If Claude Code has no status line yet, the Mac app [adds one line to its settings](docs/configuration.md#claude-keep-current), so that the Claude ring stays current, and **Undo** under **Sources** takes the line out at any time. BurnRings is not a proxy or a gateway: it never sits between your tools and the model. No telemetry. Prompt text is never stored or uploaded, and you can [inspect what would leave your Mac](#privacy--verifiable-trust).
 
 Works with **Claude Code, OpenAI Codex, Grok Build, Antigravity, Kimi Code, GitHub Copilot, OpenCode Go** and pay-as-you-go balances ([full list](#supported-sources)).
 

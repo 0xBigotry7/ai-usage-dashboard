@@ -22,7 +22,7 @@
 
 - **撞墙之前先看见。** 每个限额一个圆环，画的是还剩多少；低于你设的告警线，卡片就会给出警示。Mac 应用还可以发通知。
 - **知道什么时候回血。** 每个套餐都有重置倒计时，接下来的重置排在一张日历里。
-- **只看不碰，只有一处例外。** Claude Code 要是还没有状态行，Mac 应用会在它的设置里[加上一行](docs/configuration.md#claude-keep-current)，让 Claude 圆环保持最新。加之前先告诉你，点「撤销」就拿掉。BurnRings 不是代理，也不是网关，不会夹在你的工具和模型之间。没有遥测，提示词内容不保存、不上传，[会发出去的数据可以自己先查](#隐私与可验证透明)。
+- **只看不碰，只有一处例外。** Claude Code 要是还没有状态行，Mac 应用会在它的设置里[加上一行](docs/configuration.md#claude-keep-current)，让 Claude 圆环保持最新；随时可在「来源」里点「撤销」拿掉。BurnRings 不是代理，也不是网关，不会夹在你的工具和模型之间。没有遥测，提示词内容不保存、不上传，[会发出去的数据可以自己先查](#隐私与可验证透明)。
 
 支持 **Claude Code、OpenAI Codex、Grok Build、Antigravity、Kimi Code、GitHub Copilot、OpenCode Go** 和按量付费余额（[完整列表](#支持的来源)）。
 
