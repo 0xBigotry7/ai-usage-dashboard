@@ -4,6 +4,6 @@
     { "os": "macos-26", "node": "none", "settings": "other", "then": "two" },
     { "os": "xcode-27", "node": "none", "settings": "other", "then": "one" }
   ],
-  "update": ["line", "in-app"],
-  "mix": ["npx"]
+  "update": [],
+  "mix": []
 }

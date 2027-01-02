@@ -32,7 +32,7 @@ sudo security authorizationdb write com.apple.trust-settings.admin allow > /dev/
 sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.pem && say "the made-up authority is trusted on this Mac"
 cat ca.pem | sudo tee -a /etc/ssl/cert.pem > /dev/null
 cp "$T/answers.json" answers.json; echo '{ "version": "0.0.0", "zip": "/dev/null" }' > offer.json
-for n in 66 67 68; do sudo ifconfig lo0 alias 127.0.0.$n up; done
+for n in 66 67 68 69; do sudo ifconfig lo0 alias 127.0.0.$n up; done
 sudo tee -a /etc/hosts > /dev/null <<'HOSTS'
 
 127.0.0.1 chatgpt.com api.kimi.com # made-up vendors
@@ -41,7 +41,8 @@ sudo tee -a /etc/hosts > /dev/null <<'HOSTS'
 127.0.0.66 claude.ai www.claude.ai downloads.claude.ai api.claude.ai a-api.claude.ai assets-proxy.claude.ai # a dead end
 127.0.0.66 claude.com www.claude.com code.claude.com platform.claude.com support.claude.com docs.claude.com # a dead end
 HOSTS
-sudo mkdir -p /etc/resolver; for d in anthropic.com claude.ai claude.com first-start.test; do echo "nameserver 127.0.0.66" | sudo tee "/etc/resolver/$d" > /dev/null; done
+sudo mkdir -p /etc/resolver; for d in anthropic.com claude.ai claude.com; do echo "nameserver 127.0.0.66" | sudo tee "/etc/resolver/$d" > /dev/null; done
+echo "nameserver 127.0.0.69" | sudo tee /etc/resolver/first-start.test > /dev/null
 # The made-up names have an address for IPv4 only. With a way out over IPv6 a question could reach the real one.
 if route -n get -inet6 default > /dev/null 2>&1; then
   networksetup -listallnetworkservices | tail -n +2 | grep -v '^\*' | while read -r s; do sudo networksetup -setv6off "$s"; done; say "IPv6 switched off"

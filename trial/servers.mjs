@@ -2,8 +2,9 @@
 //   127.0.0.1   the vendors that are asked for quotas (chatgpt.com, api.kimi.com); answers stand in answers.json
 //   127.0.0.67  a GitHub with one release of BurnRings; offer.json names it and can be changed meanwhile
 //   127.0.0.68  the service for the sign-in to sync and the page it leads to, both under names that exist nowhere (lib.sh says why)
-//   127.0.0.66  the name server for first-start.test, and a dead end for Anthropic's names: says "no such name", and writes
-//               down in names.log which one was asked for
+//   127.0.0.69  the name server for first-start.test. It has an address of its own: on 127.0.0.66 every packet is counted
+//               as one for Anthropic, and a browser's question for the service's name was
+//   127.0.0.66  a dead end for Anthropic's names: says "no such name", and writes down in names.log which one was asked for
 // Every request is written down in requests.log, without the values of its query.
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -62,6 +63,7 @@ serve("service", "127.0.0.68", request => {
   if (at === "github.first-start.test/login/oauth/authorize") return { status: 200, type: "text/html", body: "<!doctype html><title>A made-up GitHub sign-in page</title><h1>A made-up GitHub sign-in page</h1>\n" };
   return { status: 404, type: "application/json", body: "{}" };
 });
+for (const address of ["127.0.0.66", "127.0.0.69"]) {
 const names = createSocket("udp4");
 names.on("message", (question, from) => {
   const parts = []; let at = 12;
@@ -71,5 +73,6 @@ names.on("message", (question, from) => {
   const answer = Buffer.concat([question.subarray(0, at + 5), known ? Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 127, 0, 0, 68]) : Buffer.alloc(0)]);
   [ours ? 0x8580 : 0x8183, 1, known ? 1 : 0, 0, 0].forEach((value, i) => answer.writeUInt16BE(value, 2 + i * 2));
   names.send(answer, from.port, from.address);
-}).on("error", error => console.error("names", error.message)).bind(53, "127.0.0.66", () => console.log("names on 127.0.0.66"));
+}).on("error", error => console.error("names", error.message)).bind(53, address, () => console.log("names on", address));
+}
 writeFileSync(join(DIR, "servers.pid"), String(process.pid));
