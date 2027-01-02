@@ -62,7 +62,7 @@ watch_start() { # <name> <seconds>
   ( end=$((SECONDS + $2)); while [ $SECONDS -lt $end ] && [ ! -e "$OUT/series/$W.stop" ]; do limit 10 screencapture -x -t jpg "$OUT/series/$W/$("$AX" now).jpg"; sleep 0.3; done ) & WATCHERS="$WATCHERS $!"
 }
 watch_stop() { touch "$OUT/$W.words.tsv.stop" "$OUT/$W.files.tsv.stop" "$OUT/series/$W.stop"; wait $WATCHERS; rm -f "$OUT/$W".*.stop "$OUT/series/$W.stop"; }
-rings_shown() { awk -F'\t' '$3 == "+" && $4 ~ /^(OpenAI Codex|Claude Code|Kimi Code|Kimi at home), [0-9]+ ?%/ { split($4, a, ","); seen[a[1]] = 1 } END { n = 0; for (k in seen) n++; print n }' "$OUT/$W.words.tsv" 2>/dev/null || echo 0; }
+rings_shown() { awk -F'\t' '$3 == "+" && $4 ~ /^(OpenAI Codex|OpenAI Codex #1|Claude Code|Kimi Code|Kimi at home), [0-9]+ ?%/ { split($4, a, ","); seen[a[1]] = 1 } END { n = 0; for (k in seen) n++; print n }' "$OUT/$W.words.tsv" 2>/dev/null || echo 0; }
 wait_rings() { local end=$((SECONDS + $1)); while [ "$(rings_shown)" -lt "${2:-3}" ] && [ $SECONDS -lt $end ]; do sleep 0.3; done; }
 texts() { mkdir -p "$OUT/words"; limit 60 "$AX" texts $EXE > "$OUT/words/$1.texts.txt"; limit 60 "$AX" tree $EXE > "$OUT/words/$1.tree.txt"; "$AX" windows > "$OUT/words/$1.windows.txt"; }
 field() { "$NODE" -p 'JSON.parse(process.argv[1])[process.argv[2]] ?? "none"' "$1" "$2"; }

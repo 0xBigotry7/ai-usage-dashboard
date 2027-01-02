@@ -1,6 +1,6 @@
 # Two accounts of one source (#171), and "Show in" (#172). Sourced by first-start.sh, with the app running.
 part "j. Two accounts of Codex"
-GROUP='OpenAI Codex' SECOND='OpenAI Codex.+, [0-9]+ ?%.*'
+GROUP='OpenAI Codex' SECOND='OpenAI Codex #2, [0-9]+ ?%.*'
 group_is() { "$AX" find $EXE "$GROUP" --role Button --wait "${1:-5}" | grep -Eo '"(Expanded|Collapsed)"' | head -1 | tr -d '"'; }
 # The lines of the sidebar are 30 high, and the cards are not.
 lines_shown() { "$AX" tree $EXE | grep -E 'Button.*x30\].*"OpenAI Codex[^"]*, [0-9]+ ?%' | wc -l | tr -d ' '; }

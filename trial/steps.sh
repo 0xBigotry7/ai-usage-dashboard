@@ -41,6 +41,30 @@ undo() { # <step> <checksum from before>
   if [ "$now" = "$2" ]; then result ok "$1" "after a real click on Undo the settings are as before, byte for byte (sha256 ${2:0:12})"; else result WRONG "$1" "before ${2:0:12}, after Undo ${now:0:12}"; fi
   say "beside it: $(ls -A "$HOME/.claude" | tr '\n' ' ')"
 }
+# What Claude Code does after each reply: it hands the state of its session to the line. Here a made-up session does
+# it. The claude program is never started.
+line_works() { # <step>
+  local at command printed; at=$(date +%s)
+  command=$("$NODE" -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).statusLine.command' "$CLAUDE")
+  printed=$(printf '{"session_id":"made-up","cwd":"/Users/alex/app","model":{"id":"claude-opus-5-6"},"rate_limits":{"five_hour":{"used_percentage":33,"resets_at":%s},"seven_day":{"used_percentage":48,"resets_at":%s}}}' $((at + 9000)) $((at + 280000)) | person /bin/sh -c "$command" 2>&1)
+  say "the line printed: ${printed:-nothing}"
+  if run "$AX" find $EXE 'Claude Code, 52 ?%' --role Button --wait 85; then result ok "$1" "a made-up session handed over 48 % used, and the ring says 52 % left, without the sign of an old reading, after $(($(date +%s) - at)) s"; else result WRONG "$1" "the ring did not take over 52 %: $("$AX" find $EXE 'Claude Code, .*' --role Button --wait 1)"; fi
+  picture "$1"; texts "$1"
+}
+# The person's own way back after Undo: under Sources, and then away again.
+keep_it_current() { # <step> <copy of the settings from before, or none> <checksum from before>
+  run "$AX" click $EXE 'Sources' --role Button --wait 10; sleep 1
+  run "$AX" click $EXE 'Keep it current' --role Button --wait 8; sleep 1; picture "$1-question"; texts "$1-question"
+  # In the question, the blue button. Return presses it too, should the question not be in the tree.
+  if "$AX" tree $EXE | grep -q Popover; then run "$AX" click $EXE 'Keep it current' --role Button --wait 5; else say "no popover in the tree, so Return"; run "$AX" key return; fi
+  local end=$((SECONDS + 15)) added=no removed=no; until grep -qs '"statusLine"' "$CLAUDE" || [ $SECONDS -ge $end ]; do sleep 0.2; done
+  sleep 1; picture "$1-on"; texts "$1-on"
+  local change; change=$("$NODE" "$T/files.mjs" change "$2" "$CLAUDE"); [ "$(field "$change" onlyStatusLine)" = true ] && added=yes
+  run "$AX" click $EXE 'Undo' --role Button --wait 8
+  end=$((SECONDS + 12)); until [ "$(sum "$CLAUDE")" = "$3" ] || [ $SECONDS -ge $end ]; do sleep 0.2; done
+  [ "$(sum "$CLAUDE")" = "$3" ] && removed=yes; sleep 1; picture "$1-off"; texts "$1-off"
+  if [ $added$removed = yesyes ]; then result ok "$1" "under Sources: on with a click, and with Undo back to the settings of before"; else result WRONG "$1" "added: $added, taken away again: $removed; $change"; fi
+}
 not_again() { # <step> <checksum from before>
   quit_app || result WRONG "$1" "cmd-Q does not end the app"
   watch_start "$1" 90; local t0; t0=$("$AX" now); open_app; wait_rings 40; report_times "$1" "$t0"; judge_rings "$1-rings"
@@ -72,20 +96,17 @@ plan_cost_kept() { # <step>
 }
 
 REFUSED='.*(older than the local collector|could not read a file it needs|belongs to another user).*'
-# The page the browser shows, without the values in its address, and its title.
-page_by_script() {
-  local url name; url=$(limit 8 osascript -e 'tell application "Safari" to get URL of front document' 2>/dev/null) || return 1
-  name=$(limit 8 osascript -e 'tell application "Safari" to get name of front document' 2>/dev/null)
-  "$NODE" -e 'const u = new URL(process.argv[1]); console.log(`${u.origin}${u.pathname} (${[...u.searchParams.keys()].join(", ")})\t${process.argv[2]}`)' "$url" "$name" 2>/dev/null
-}
+# The page the browser shows, without the values in its address, and its title. Read with the accessibility API:
+# AppleScript would make macOS ask a question, and that question stood in the way of the browser.
 browser_page() {
-  local end=$((SECONDS + 30)) line=''
+  local end=$((SECONDS + 40)) line=''
   while [ $SECONDS -lt $end ]; do
-    line=$(page_by_script); [ -n "$line" ] || line=$(limit 8 "$AX" page Safari)
+    line=$(limit 8 "$AX" page Safari)
     case "$line" in https://github.com/*) break ;; esac; sleep 0.5
   done
   PAGE=${line%%	*} TITLE=${line#*	}
   say "in front: $("$AX" front); the page: ${PAGE:-none}, its title: $TITLE"
+  say "Safari's windows: $("$AX" windows | grep '^Safari' | tr '\n' ';')"
 }
 # Pressed once and never again: this can be the live service.
 sign_in() { # <step> <rehearsal|live>
@@ -104,7 +125,7 @@ sign_in() { # <step> <rehearsal|live>
     *) result WRONG "$1" "$2: no refusal, but the browser shows ${PAGE:-nothing}, \"$TITLE\"" ;;
   esac; fi
   [ "$2" = live ] || say "asked of the made-up service: $(grep '"server":"service"' "$RIG/requests.log" | tail -3 | cut -c1-300)"
-  limit 10 osascript -e 'tell application "Safari" to quit' 2>/dev/null
+  killall Safari 2>/dev/null; sleep 1
   open_app; sleep 1; picture "$1-waiting"
   run "$AX" click $EXE 'Cancel' --role Button --wait 5; sleep 1
   run "$AX" key escape; sleep 1; picture "$1-closed"

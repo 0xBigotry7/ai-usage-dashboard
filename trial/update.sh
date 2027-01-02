@@ -16,6 +16,8 @@ wait_rings 90; picture old-rings; texts old-rings; sleep 2; watch_stop; report_t
 say "on disk $(app_version), collector $(collector_version), .usage-hub 0$(mode "$HUB"), key $(mode "$HUB/local-key")"
 change_settings_of_old_app
 plan_cost old-plan-cost 'Max 5x' && plan_cost_kept old-plan-cost
+# Somebody who has had it for weeks has closed the first note. The news about Claude then stands in a note of its own.
+if [ "$WAY" = in-app ]; then run "$AX" click $EXE 'Overview(,.*)?' --role Button --wait 8; sleep 0.5; run "$AX" click $EXE 'Dismiss' --role Button --wait 8; sleep 1; picture old-dismissed; fi
 state old; OLD_COLLECTOR=$(collector_pid); keep old
 
 made_up_github 1.6.0 "$ZIP"

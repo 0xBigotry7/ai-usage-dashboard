@@ -24,8 +24,10 @@ func pids(_ name: String) -> [pid_t] {
     let n = proc_listallpids(&list, Int32(list.count * MemoryLayout<pid_t>.size))
     return list.prefix(Int(max(0, n))).filter { pid in
         var path = [CChar](repeating: 0, count: 4096)
-        guard pid > 0, proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
-        return (String(cString: path) as NSString).lastPathComponent == name
+        guard pid > 0 else { return false }
+        if proc_pidpath(pid, &path, UInt32(path.count)) > 0 { return (String(cString: path) as NSString).lastPathComponent == name }
+        // Its file was replaced while it ran, as the installer does.
+        return proc_name(pid, &path, UInt32(path.count)) > 0 && String(cString: path) == name
     }.sorted()
 }
 
@@ -99,7 +101,8 @@ func onScreen() -> [(owner: String, pid: pid_t, layer: Int, id: Int, frame: CGRe
     }
 }
 func top(_ p: CGPoint) -> String {
-    guard let w = onScreen().first(where: { $0.frame.contains(p) }) else { return "no window" }
+    // The Dock has a clear window over the whole screen, which lets every click through.
+    guard let w = onScreen().first(where: { $0.frame.contains(p) && !($0.owner == "Dock" && $0.frame.height > 400) }) else { return "no window" }
     return "\(w.owner) (layer \(w.layer))"
 }
 func lies(_ item: Item, at p: CGPoint) -> (Bool, String) {

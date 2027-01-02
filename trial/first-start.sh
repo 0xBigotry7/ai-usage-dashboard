@@ -19,10 +19,12 @@ report_times a-line "$T0"; judge_rings b-rings
 modes c-modes
 say "the collector: $(collector_version), $(grep -m1 -i 'node' "$LOG" | cut -c1-200)"
 run tail -n 40 "$LOG"; keep b
+line_works c-line-works
 
 part "c. Undo, and a restart"
 undo c-undo "$BEFORE"
 not_again c-restart "$BEFORE"
+keep_it_current c-keep "$COPY" "$BEFORE"
 
 part "d. A plan cost"
 plan_cost d-plan-cost 'Max 5x' && plan_cost_kept d-plan-cost

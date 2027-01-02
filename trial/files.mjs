@@ -30,8 +30,9 @@ if (what === "watch") {
   const [words, files, start] = rest, from = Number(start);
   const rows = readFileSync(words, "utf8").trim().split("\n").map(l => l.split("\t")).filter(r => Number(r[0]) >= from);
   const first = test => { const r = rows.find(test); return r ? Number(r[0]) - from : null; }, show = s => s === null ? "never" : `${s.toFixed(1)} s`;
-  // The update job gives one of them another name.
-  const ring = name => first(r => r[2] === "+" && new RegExp(`^${name === "Kimi Code" ? "Kimi (Code|at home)" : name}, \\d+ ?%`).test(r[3]));
+  // The update job gives one of them another name, and the first of two accounts has a number.
+  const names = { "OpenAI Codex": "OpenAI Codex( #1)?", "Claude Code": "Claude Code", "Kimi Code": "Kimi (Code|at home)" };
+  const ring = name => first(r => r[2] === "+" && new RegExp(`^${names[name]}, \\d+ ?%`).test(r[3]));
   const app = first(r => r[2] === "#" && r[3].startsWith("running")), rings = Object.fromEntries(["OpenAI Codex", "Claude Code", "Kimi Code"].map(n => [n, ring(n)]));
   const got = Object.values(rings).filter(v => v !== null), line = existsSync(files) ? readFileSync(files, "utf8").trim().split("\n").map(l => l.split("\t")).find(r => Number(r[0]) >= from && r[2] === "claude settings" && r[3].includes('"line":true')) : null;
   const note = first(r => r[2] === "+" && r[3].startsWith("BurnRings is adding one line"));

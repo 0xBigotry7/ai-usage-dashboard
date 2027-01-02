@@ -6,18 +6,18 @@ fetch_old_release() { # from the real GitHub, so before the made-up one
   if [ "$(sum "$OLD")" = a502a0fd943d9d505d92480563a793ef3d950020a8eed203e4aa8c9d45fb2f4e ]; then say "the released 1.5.1 is here, with its published checksum"; else result WRONG rig "1.5.1 did not arrive"; return 1; fi
 }
 right_end() { # <pattern>: a click on the "+" of the stepper, which is one thing for the accessibility API
-  local at; at=$("$AX" find $EXE "$1" --wait 5 | sed -n 's/.*\[\([0-9]*\),\([0-9]*\) \([0-9]*\)x\([0-9]*\)\].*/\1 \2 \3 \4/p'); [ -n "$at" ] || { say "no stepper: $1"; return 1; }
+  local at; at=$("$AX" find $EXE "$1" --role Unknown --wait 5 | sed -n 's/.*\[\([0-9]*\),\([0-9]*\) \([0-9]*\)x\([0-9]*\)\].*/\1 \2 \3 \4/p'); [ -n "$at" ] || { say "no stepper: $1"; return 1; }
   set -- $at; run "$AX" clickat $(($1 + $3 - 12)) $(($2 + $4 / 2))
 }
 change_settings_of_old_app() {
   part "Some settings of 1.5.1 changed, with the mouse"
   run "$AX" click $EXE 'General(,.*)?' --role Button --wait 10; sleep 1; texts old-general
-  "$AX" find $EXE 'Alert when remaining drops to' --wait 5; right_end '[0-9]+ percent remaining'; sleep 0.5
+  right_end 'Alert when remaining drops to'; sleep 0.5
   run "$AX" click $EXE 'Display' --role Button --wait 8; sleep 1; texts old-display-before
   run "$AX" click $EXE '(Always use the dark glass theme|Dark mode)' --role Button --wait 5; sleep 0.5
   run "$AX" click $EXE 'Show time markers on quota rings' --role 'CheckBox|Switch' --wait 5; sleep 0.5
   run "$AX" click $EXE 'Menu bar' --role 'CheckBox|Switch' --wait 5; sleep 0.5
-  run "$AX" click $EXE 'Rename Kimi Code' --role Button --wait 5; sleep 0.5; run "$AX" type 'Kimi at home'; run "$AX" key return; sleep 0.5
+  run "$AX" click $EXE 'Rename Kimi Code' --role Button --wait 5; sleep 0.5; run "$AX" click $EXE 'Rename Kimi Code' --role TextField --wait 5; run "$AX" key cmd-a; run "$AX" type 'Kimi at home'; run "$AX" key return; sleep 0.5
   picture old-display; texts old-display
   run "$AX" click $EXE 'Sync & Privacy' --role Button --wait 8; sleep 1
   run "$AX" click $EXE 'Show BurnBoard in sidebar' --role 'CheckBox|Switch' --wait 5; sleep 0.5; picture old-sync; texts old-sync
