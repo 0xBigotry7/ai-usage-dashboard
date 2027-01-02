@@ -1,0 +1,5 @@
+{ "delay": 0.3,
+  "chatgpt.com/backend-api/wham/usage": { "plan_type": "plus", "rate_limit": {
+    "primary_window": { "limit_window_seconds": 18000, "used_percent": 12, "reset_at": "+3.3h" },
+    "secondary_window": { "limit_window_seconds": 604800, "used_percent": 34, "reset_at": "+90.6h" } } },
+  "api.kimi.com/coding/v1/usages": { "usages": { "limit_5h": { "used_ratio": 0.1, "reset_time": "+2.2h" }, "limit_7d": { "used_ratio": 0.45, "reset_time": "+80.4h" } } } }

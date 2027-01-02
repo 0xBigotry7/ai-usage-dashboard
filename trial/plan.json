@@ -1,0 +1,10 @@
+{
+  "signIn": "rehearsal",
+  "start": [
+    { "os": "macos-15", "node": "none", "settings": "other", "then": "one" },
+    { "os": "macos-26", "node": "none", "settings": "other", "then": "two" },
+    { "os": "xcode-27", "node": "found", "settings": "none", "then": "" }
+  ],
+  "update": ["line", "in-app"],
+  "mix": ["npx"]
+}
