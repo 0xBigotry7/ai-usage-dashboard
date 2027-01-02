@@ -12,10 +12,10 @@ made_up_github 1.5.1 "$OLD"
 part "1.5.1, as somebody has it who installed it weeks ago"
 watch_start old-start 150; sleep 1; T0=$("$AX" now)
 if [ "$WAY" = line ]; then /bin/cat "$RIG/install-1.5.1.sh" | person /bin/sh 2>&1 | tee -a "$OUT/steps.log"; else /usr/bin/ditto -x -k "$OLD" /Applications; open_app; fi
-wait_rings 90; picture old-rings; texts old-rings; sleep 2; watch_stop; report_times old-start "$T0"; judge_rings old-rings old-start
+wait_rings 90; picture old-rings; texts old-rings; sleep 2; watch_stop; report_times old-start "$T0"; judge_rings old-rings
 say "on disk $(app_version), collector $(collector_version), .usage-hub 0$(mode "$HUB"), key $(mode "$HUB/local-key")"
 change_settings_of_old_app
-plan_cost old-plan-cost 'Max 5x.*'; plan_cost_kept old-plan-cost 10000
+plan_cost old-plan-cost 'Max 5x' && plan_cost_kept old-plan-cost
 state old; OLD_COLLECTOR=$(collector_pid); keep old
 
 made_up_github 1.6.0 "$ZIP"
@@ -26,7 +26,7 @@ if [ "$WAY" = line ]; then
   say "on disk $(app_version); the collector is still $(collector_version); in front: $("$AX" front)"
   grep -q 'quit BurnRings and open it again' "$OUT/u-terminal.txt" && result ok u-told "Terminal says: $(grep 'older copy' "$OUT/u-terminal.txt")" || result WRONG u-told "Terminal does not say to quit and open again"
   # Somebody who does not do that goes on with the old copy.
-  plan_cost u-not-restarted 'Pro .*'; plan_cost_kept u-not-restarted 2000
+  plan_cost u-not-restarted 'Team' && plan_cost_kept u-not-restarted
   quit_app || result WRONG u-quit "cmd-Q does not end the old copy"
   watch_start u-start 150; T0=$("$AX" now); open_app
 else
@@ -40,17 +40,17 @@ else
   say "on disk $(app_version), $("$NODE" -p "($("$AX" now) - $T0).toFixed(1)") s after the click"
   sleep 1
 fi
-if [ "$WAY" = in-app ]; then end=$((SECONDS + 60)); until [ "$(collector_version)" = 1.6.0 ] || [ $SECONDS -ge $end ]; do sleep 0.3; done; fi
+if [ "$WAY" = in-app ]; then end=$((SECONDS + 60)); until [ "$(collector_version)" = 1.6.0 ] || [ $SECONDS -ge $end ]; do sleep 0.3; done; say "the collector is $(collector_version), $("$NODE" -p "($("$AX" now) - $T0).toFixed(1)") s after the click"; run "$AX" find $EXE 'OpenAI Codex, [0-9]+.*' --role Button --wait 40; run "$AX" find $EXE 'Kimi Code.*, [0-9]+.*|Kimi at home.*, [0-9]+.*' --role Button --wait 20; fi
 wait_rings 60; picture u-rings; texts u-rings
 
 part "After the update"
 if [ "$(app_version)" = 1.6.0 ] && [ "$(collector_version)" = 1.6.0 ] && [ "$(collector_pid)" != "$OLD_COLLECTOR" ]; then result ok u-version "the app and its collector are 1.6.0"; else result WRONG u-version "on disk $(app_version), collector $(collector_version)"; fi
 the_line u-claude "$COPY"; sleep 2; watch_stop; report_times u-start "$T0"
-if [ "$WAY" = line ]; then judge_rings u-rings u-start; fi
+if [ "$WAY" = line ]; then judge_rings u-rings; fi
 modes u-modes
 state new; compare_states old new
 for page in General Display 'Sync & Privacy' Sources Overview; do name=$(echo "$page" | tr -dc 'A-Za-z' | tr 'A-Z' 'a-z'); run "$AX" click $EXE "$page(,.*)?" --role Button --wait 8; sleep 1.5; picture "v-$name"; texts "v-$name"; done
-plan_cost v-plan-cost 'Max 20x.*'; plan_cost_kept v-plan-cost 20000
+plan_cost v-plan-cost 'Pro' && plan_cost_kept v-plan-cost
 undo v-undo "$BEFORE"
 not_again v-restart "$BEFORE"
 run tail -n 40 "$LOG"

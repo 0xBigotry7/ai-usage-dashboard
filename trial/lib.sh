@@ -1,5 +1,6 @@
 # Shared by the scripts of the trial. They run on a throw-away Mac of GitHub Actions and nowhere else.
 [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ] || { echo "only for a hosted runner" >&2; exit 64; }
+export LC_ALL=en_US.UTF-8
 T=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); REPO=$(dirname "$T")
 RIG=$RUNNER_TEMP/rig; OUT=$RUNNER_TEMP/out; AX=$RIG/ax; NODE=$RIG/rig-node
 EXE=UsageMenuBar; BUNDLE=dev.aiusage.dashboard.menubar; APP="/Applications/AI Usage Dashboard Menu Bar.app"
@@ -61,9 +62,9 @@ watch_start() { # <name> <seconds>
   ( end=$((SECONDS + $2)); while [ $SECONDS -lt $end ] && [ ! -e "$OUT/series/$W.stop" ]; do limit 10 screencapture -x -t jpg "$OUT/series/$W/$("$AX" now).jpg"; sleep 0.3; done ) & WATCHERS="$WATCHERS $!"
 }
 watch_stop() { touch "$OUT/$W.words.tsv.stop" "$OUT/$W.files.tsv.stop" "$OUT/series/$W.stop"; wait $WATCHERS; rm -f "$OUT/$W".*.stop "$OUT/series/$W.stop"; }
-rings_shown() { awk -F'\t' '$3 == "+" && $4 ~ /^(OpenAI Codex|Claude Code|Kimi Code), [0-9]+ ?%/ { split($4, a, ","); seen[a[1]] = 1 } END { n = 0; for (k in seen) n++; print n }' "$OUT/$W.words.tsv" 2>/dev/null || echo 0; }
+rings_shown() { awk -F'\t' '$3 == "+" && $4 ~ /^(OpenAI Codex|Claude Code|Kimi Code|Kimi at home), [0-9]+ ?%/ { split($4, a, ","); seen[a[1]] = 1 } END { n = 0; for (k in seen) n++; print n }' "$OUT/$W.words.tsv" 2>/dev/null || echo 0; }
 wait_rings() { local end=$((SECONDS + $1)); while [ "$(rings_shown)" -lt "${2:-3}" ] && [ $SECONDS -lt $end ]; do sleep 0.3; done; }
-texts() { limit 60 "$AX" texts $EXE > "$OUT/$1.texts.txt"; limit 60 "$AX" tree $EXE > "$OUT/$1.tree.txt"; }
+texts() { mkdir -p "$OUT/words"; limit 60 "$AX" texts $EXE > "$OUT/words/$1.texts.txt"; limit 60 "$AX" tree $EXE > "$OUT/words/$1.tree.txt"; "$AX" windows > "$OUT/words/$1.windows.txt"; }
 field() { "$NODE" -p 'JSON.parse(process.argv[1])[process.argv[2]] ?? "none"' "$1" "$2"; }
 
 open_app() { person /usr/bin/open "$APP"; }
@@ -72,12 +73,16 @@ quit_app() {
   open_app; sleep 1.5
   run "$AX" key cmd-q
   local end=$((SECONDS + 15)); while pgrep -x $EXE > /dev/null && [ $SECONDS -lt $end ]; do sleep 0.2; done
-  if pgrep -x $EXE > /dev/null; then say "the app is still running 15 s after cmd-Q"; return 1; fi
+  if pgrep -x $EXE > /dev/null; then say "the app is still running 15 s after cmd-Q; asked to quit in another way"; limit 10 osascript -e "tell application id \"$BUNDLE\" to quit"; sleep 3; return 1; fi
   sleep 1.5; say "the app has ended; on its port now: $(collector_pid | sed 's/^$/nobody/; s/^[0-9].*/a collector/')"
 }
 
 anthropic_count() { grep -c '127.0.0.66' "$RIG/anthropic.log" 2>/dev/null; true; }
 keep() { # what belongs to the record at the end of a part
   cp "$LOG" "$OUT/$1.collector.log" 2>/dev/null; cp "$RIG/requests.log" "$OUT/requests.log" 2>/dev/null
-  cp "$RIG/anthropic.log" "$OUT/anthropic.log" 2>/dev/null; cp "$RIG/dns.log" "$OUT/dns.log" 2>/dev/null; true
+  cp "$RIG/anthropic.log" "$RIG/names.log" "$RIG/dns.log" "$OUT/" 2>/dev/null; cp "$RIG/servers.out" "$OUT/servers.txt" 2>/dev/null
+  local crashes; crashes=$(ls "$HOME/Library/Logs/DiagnosticReports" 2>/dev/null | grep -E '^(UsageMenuBar|node)')
+  if [ -n "$crashes" ]; then ( cd "$HOME/Library/Logs/DiagnosticReports" && echo "$crashes" | while read -r f; do cp "$f" "$OUT/"; done ); result WRONG "$1" "there is a crash report: $(echo "$crashes" | tr '\n' ' ')"; fi
+  [ "$1" != end ] || limit 60 log show --last 18m --style compact --predicate 'process == "UsageMenuBar" AND (messageType == error OR messageType == fault)' 2>/dev/null | tail -400 | cut -c1-400 > "$OUT/system-log.txt"
+  true
 }

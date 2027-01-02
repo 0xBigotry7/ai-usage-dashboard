@@ -15,12 +15,12 @@ change_settings_of_old_app() {
   "$AX" find $EXE 'Alert when remaining drops to' --wait 5; right_end '[0-9]+ percent remaining'; sleep 0.5
   run "$AX" click $EXE 'Display' --role Button --wait 8; sleep 1; texts old-display-before
   run "$AX" click $EXE '(Always use the dark glass theme|Dark mode)' --role Button --wait 5; sleep 0.5
-  run "$AX" click $EXE 'Show time markers on quota rings' --role CheckBox --wait 5; sleep 0.5
-  run "$AX" click $EXE 'Menu bar' --role CheckBox --wait 5; sleep 0.5
+  run "$AX" click $EXE 'Show time markers on quota rings' --role 'CheckBox|Switch' --wait 5; sleep 0.5
+  run "$AX" click $EXE 'Menu bar' --role 'CheckBox|Switch' --wait 5; sleep 0.5
   run "$AX" click $EXE 'Rename Kimi Code' --role Button --wait 5; sleep 0.5; run "$AX" type 'Kimi at home'; run "$AX" key return; sleep 0.5
   picture old-display; texts old-display
   run "$AX" click $EXE 'Sync & Privacy' --role Button --wait 8; sleep 1
-  run "$AX" click $EXE 'Show BurnBoard in sidebar' --role CheckBox --wait 5; sleep 0.5; picture old-sync; texts old-sync
+  run "$AX" click $EXE 'Show BurnBoard in sidebar' --role 'CheckBox|Switch' --wait 5; sleep 0.5; picture old-sync; texts old-sync
   run "$AX" click $EXE 'General(,.*)?' --role Button --wait 8; sleep 1; picture old-general
   sleep 2
 }

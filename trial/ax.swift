@@ -85,7 +85,7 @@ func matches(_ pattern: String, _ words: [String]) -> Bool {
 }
 func find(_ name: String, _ pattern: String, role: String?, nth: Int = 1, anywhere: Bool = false) -> Item? {
     let all = everything(name), place = anywhere ? all : reachable(all)
-    let hits = place.filter { matches(pattern, $0.words) && (role == nil || $0.role == "AX\(role!)") && $0.frame.width > 0 }
+    let hits = place.filter { matches(pattern, $0.words) && (role == nil || matches("AX(\(role!))", [$0.role])) && $0.frame.width > 0 }
     return hits.count >= nth ? hits[nth - 1] : nil
 }
 
@@ -181,6 +181,14 @@ case "get":
         done.signal()
     }.resume()
     _ = done.wait(timeout: .now() + 20)
+// page <browser>: where its front page is from, without the values in the address.
+case "page":
+    for i in everything(args[1]) where i.role == "AXWebArea" {
+        guard let url = attribute(i.element, "AXURL") as? URL ?? (attribute(i.element, "AXURL") as? String).flatMap(URL.init(string:)), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { continue }
+        print("\(parts.scheme ?? "")://\(parts.host ?? "")\(parts.path) (\((parts.queryItems ?? []).map(\.name).joined(separator: ", ")))\t\(i.words.first ?? "")")
+        exit(0)
+    }
+    exit(1)
 case "front": print(NSWorkspace.shared.frontmostApplication?.localizedName ?? "nobody")
 case "windows": for w in onScreen() { print("\(w.owner) pid \(w.pid) layer \(w.layer) id \(w.id) [\(Int(w.frame.minX)),\(Int(w.frame.minY)) \(Int(w.frame.width))x\(Int(w.frame.height))] \(w.title)") }
 case "windowid":
@@ -235,5 +243,5 @@ case "watch":
         before = seen
         rest(0.15)
     }
-default: quit("ax now|check|get|front|windows|windowid|tree|texts|find|gone|click|point|clickat|type|key|watch", 64)
+default: quit("ax now|check|get|page|front|windows|windowid|tree|texts|find|gone|click|point|clickat|type|key|watch", 64)
 }

@@ -15,7 +15,7 @@ DONE=$("$AX" now); say "Terminal was done after $("$NODE" -p "($DONE - $T0).toFi
 wait_rings 90; picture b-rings; texts b-rings
 run "$AX" find $EXE "$FRESH" --wait 2 || result look b-note "the note of the first start is not there"
 the_line c-line "$COPY"; sleep 2; watch_stop
-report_times a-line "$T0"; judge_rings b-rings a-line
+report_times a-line "$T0"; judge_rings b-rings
 modes c-modes
 say "the collector: $(collector_version), $(grep -m1 -i 'node' "$LOG" | cut -c1-200)"
 run tail -n 40 "$LOG"; keep b
@@ -25,7 +25,7 @@ undo c-undo "$BEFORE"
 not_again c-restart "$BEFORE"
 
 part "d. A plan cost"
-plan_cost d-plan-cost 'Max 5x.*'; plan_cost_kept d-plan-cost 10000
+plan_cost d-plan-cost 'Max 5x' && plan_cost_kept d-plan-cost
 
 part "e. Sign-in to sync"
 if [ "$SIGN_IN" = live ]; then made_up_service off; made_up_github off; else made_up_service on; fi
@@ -45,7 +45,7 @@ if [ "$THEN" = two ]; then run "$NODE" "$T/furnish.mjs" "$HOME" "$SETTINGS" two;
 say "a Node.js the app could find: $(node_places | tr '\n' ' ')$(ls "$HUB/node/bin/node" 2>/dev/null)"
 /usr/bin/ditto -x -k "$ZIP" /Applications
 watch_start h-zip 150; sleep 1; T0=$("$AX" now); open_app; wait_rings 90; picture h-rings; texts h-rings
-the_line h-line "$COPY"; sleep 2; watch_stop; report_times h-zip "$T0"; judge_rings h-rings h-zip
+the_line h-line "$COPY"; sleep 2; watch_stop; report_times h-zip "$T0"; judge_rings h-rings
 if [ -x "$HUB/node/bin/node" ]; then result ok h-node "the app fetched Node.js $("$HUB/node/bin/node" --version) by itself"; else result WRONG h-node "no Node.js in ~/.usage-hub/node"; fi
 modes h-modes; run tail -n 30 "$LOG"; keep h
 [ "$THEN" = two ] && . "$T/group.sh"

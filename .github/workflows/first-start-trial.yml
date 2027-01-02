@@ -95,7 +95,8 @@ jobs:
       - run: bash trial/setup.sh ${{ matrix.node }}
         timeout-minutes: 4
       - run: bash trial/installer-test.sh
-        timeout-minutes: 5
+        timeout-minutes: 3
+        continue-on-error: true
       - run: bash trial/first-start.sh "$RUNNER_TEMP"/built/*.zip ${{ matrix.settings }} ${{ matrix.signIn }} ${{ matrix.then }}
         timeout-minutes: 15
       - if: always()

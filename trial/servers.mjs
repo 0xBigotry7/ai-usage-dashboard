@@ -2,9 +2,11 @@
 //   127.0.0.1   the vendors that are asked for quotas (chatgpt.com, api.kimi.com); answers stand in answers.json
 //   127.0.0.67  a GitHub with one release of BurnRings; offer.json names it and can be changed meanwhile
 //   127.0.0.68  the service for the sign-in, for the rehearsal only
+//   127.0.0.66  a dead end for Anthropic's names: says "no such name", and writes down in names.log which one was asked for
 // Every request is written down in requests.log, without the values of its query.
 import { createHash } from "node:crypto";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { createSocket } from "node:dgram";
 import { createServer } from "node:https";
 import { basename, join } from "node:path";
 if (process.env.GITHUB_ACTIONS !== "true" || process.env.RUNNER_ENVIRONMENT !== "github-hosted") { console.log("only for a hosted runner"); process.exit(64); }
@@ -55,4 +57,13 @@ serve("github", "127.0.0.67", request => {
 
 serve("service", "127.0.0.68", request => new URL(request.url, "https://x").pathname === "/v1/auth/github/start"
   ? { status: 302, headers: { location: "https://github.com/login/oauth/authorize?client_id=made-up&state=made-up" } } : { status: 404, type: "application/json", body: "{}" });
+const names = createSocket("udp4");
+names.on("message", (question, from) => {
+  const parts = []; let at = 12;
+  while (question[at]) { parts.push(question.subarray(at + 1, at + 1 + question[at]).toString("latin1")); at += question[at] + 1; }
+  appendFileSync(join(DIR, "names.log"), `${clock(Date.now())} ${parts.join(".")} type ${question.readUInt16BE(at + 1)}\n`);
+  const answer = Buffer.from(question.subarray(0, at + 5));
+  [0x8183, 1, 0, 0, 0].forEach((value, i) => answer.writeUInt16BE(value, 2 + i * 2));
+  names.send(answer, from.port, from.address);
+}).on("error", error => console.error("names", error.message)).bind(53, "127.0.0.66", () => console.log("names on 127.0.0.66"));
 writeFileSync(join(DIR, "servers.pid"), String(process.pid));
