@@ -49,6 +49,25 @@ final class DeviceMarksTests: XCTestCase {
         XCTAssertEqual(names.presenting(claude).cardTitle, "Main")
     }
 
+    func testSidebarFoldersFollowTheCardsAndPutDevicesLast() throws {
+        let plans = try [
+            card("codex", "OpenAI Codex"), card("claude--cloud012345abcdef", "Claude Code", alias: "Mac"),
+            card("claude", "Claude Code"), card("codex--b2", "OpenAI Codex", alias: "Work"),
+            card("codex--cloud012345abcdef", "OpenAI Codex", alias: "Mac"),
+        ]
+        let groups = SidebarGroup.groups(plans)
+        XCTAssertEqual(groups.map(\.id), ["codex", "claude", "device:012345abcdef"])
+        XCTAssertEqual(groups.map { $0.plans.count }, [2, 1, 2])
+        XCTAssertEqual(groups.map(\.folds), [true, false, true])
+        XCTAssertEqual(SidebarGroup.groups([plans[2], plans[0], plans[3]]).map(\.id), ["claude", "codex"])
+    }
+
+    func testAFolderClosesAndOpens() {
+        let closed = ClosedFolders.toggled("codex", in: "")
+        XCTAssertEqual(KeptOrder.decode(closed), ["codex"])
+        XCTAssertEqual(KeptOrder.decode(ClosedFolders.toggled("codex", in: closed)), [])
+    }
+
     func testEveryMarkHasAPicture() throws {
         let brands = URL(fileURLWithPath: #filePath).appendingPathComponent("../../../../../public/brands").standardized
         for mark in DeviceMark.allCases where mark.symbol == nil {
