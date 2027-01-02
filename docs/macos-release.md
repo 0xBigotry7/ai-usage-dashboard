@@ -91,7 +91,7 @@ The check asks npm for its offline dry-run file list. It allows public
 runtime files named individually in `package.json`, browser assets, the two
 pages, the package metadata, both READMEs, licenses and the single app zip.
 It rejects extra runtime files, symlinks and unexpected package entries. It
-also checks the public CLI configuration and the League opt-in defaults.
+also checks the public CLI configuration and the BurnBoard opt-in defaults.
 
 For the full check on macOS, after the web build, run the following commands
 in a clean checkout with Xcode selected.

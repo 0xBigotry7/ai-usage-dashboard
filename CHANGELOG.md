@@ -11,8 +11,30 @@ the version links below resolve once their tags are pushed.
 
 ## [Unreleased]
 
+### Upgrading
+
+- Did you add a second Claude Code account in the Mac app with 1.5.0 or 1.5.1?
+  That also set the `claude` program, and BurnRings has started Claude Code ever
+  since to ask for the limits of every Claude account on that Mac. An update
+  keeps the setting, because it can't be told from a choice of your own. To end
+  it, open **Settings › Sources**, press **Edit…** beside Claude Code, empty
+  **Claude Code executable (fetches plan usage)** and press **Save and check**.
+- Do you also start BurnRings with `npx burnrings@latest`? Then
+  [update the Mac app](apps/macos-menu-bar/README.md#updates) too. An app up to
+  1.5.1 shows the figures of a newer collector, but cannot change the sync or
+  the plan costs through it. A script of your own that changes them has to
+  [sign its requests](docs/cloud-sync.md#local-collector-loopback-api-apicloud-sync).
+
 ### Added
 
+- The Claude ring stays current by itself. If Claude Code has no status line,
+  the Mac app adds one to its settings, and Claude Code then hands over its
+  remaining limits while you use it in a terminal. A note on **Overview** says so
+  first and has **Undo**; once undone, it is never added by itself again. A
+  status line of your own stays: **Keep it current**, on the card and under
+  **Sources**, can extend it. Without the app: `burnrings claude-statusline on`.
+  No sign-in is read and Claude is not asked. See
+  [what it does](docs/configuration.md#claude-keep-current).
 - A Mac without Node.js gets its rings too. The app fetches the official Node.js
   24 from nodejs.org by itself (28 MB), checks it and keeps it in
   `~/.usage-hub/node`; Overview shows how far it is. In **Local Only** or
@@ -35,53 +57,49 @@ the version links below resolve once their tags are pushed.
 
 ### Changed
 
-- **My usage** in BurnBoard goes by your own calendar. West of Greenwich an
-  evening's usage was shown under tomorrow's date. Leaderboards and circles keep
-  UTC days.
-- In the window a stack of accounts opens sideways like a hand of cards, always
-  to the side of the cards' marks, over the sidebar if need be. The card under
-  the pointer stands out, and a click brings it to the front. In the
-  notch panel and the menu bar panel it opens downwards within its own place.
-- Sync service: the privacy page and invitations to circles are now at
-  `burnboard.burnrings.com`. Earlier links lead there and keep their code.
-- Sync service: sign-in codes by email come from `login@burnrings.com` and read
-  well in dark mode too. The code is in the mail, no longer in its subject.
-- The app finds a Node.js from MacPorts, Volta, nodenv and Homebrew's `node@24`
-  too, and so does `install.sh`.
-- The outbound inspector and the OpenCode Go card no longer name an `npx`
-  command on a Mac that has no `npx`.
-- For people who run their own Worker: `SIGN_IN_ORIGIN` gives sign-ins at several
-  addresses one return address, `PAGES_ORIGIN` does the same for the pages, and
-  codes can be sent with Cloudflare Email Service. Without them nothing changes.
-- The Claude ring stays current by itself. If Claude Code has no status line,
-  the Mac app adds one to its settings, and Claude Code then hands over its
-  remaining limits while you use it in a terminal. A note on **Overview** says so
-  first and has **Undo**; once undone, it is never added by itself again. A
-  status line of your own stays: **Keep it current**, on the card and under
-  **Sources**, can extend it. Without the app: `burnrings claude-statusline on`.
-  No sign-in is read and Claude is not asked. See
-  [what it does](docs/configuration.md#claude-keep-current).
-- Sync service: its pages tell Cloudflare not to add a statistics script. The
-  pages had blocked it, so it never ran.
 - BurnRings has its own domain: `api.burnrings.com` for sign-in, sync and
   BurnBoard, `burnboard.burnrings.com` for invitations, `resets.burnrings.com`
   for the reset news. Who is signed in stays signed in, with the same entries
   and circles. Older versions, open invitations and a server of your own keep
   working. Where a firewall lists allowed hosts, add these.
+- Sync service: the privacy page and invitations to circles are now at
+  `burnboard.burnrings.com`. Earlier links lead there and keep their code.
+- Sync service: sign-in codes by email come from `login@burnrings.com` and read
+  well in dark mode too. The code is in the mail, no longer in its subject.
+- **My usage** in BurnBoard goes by your own calendar. West of Greenwich an
+  evening's usage was shown under tomorrow's date. Leaderboards and circles keep
+  UTC days.
+- BurnBoard draws each model and tool in its maker's color, several of one maker
+  in shades of it, and the rest in grey.
+- In the window a stack of accounts opens sideways like a hand of cards, always
+  to the side of the cards' marks, over the sidebar if need be. The card under
+  the pointer stands out, and a click brings it to the front. In the
+  notch panel and the menu bar panel it opens downwards within its own place.
 - OpenCode Go: OpenCode's own report now comes before the Go key it saved. That
   key is sent only where OpenCode can't report a plan. A key that was
   entered still comes first. `USAGE_HUB_AUTO_DISCOVERY=0` and **OpenCode**
   switched off keep its program from being started for this card too.
-- BurnBoard draws each model and tool in its maker's color, several of one maker
-  in shades of it, and the rest in grey.
+- The app finds a Node.js from MacPorts, Volta, nodenv and Homebrew's `node@24`
+  too, and so does `install.sh`.
+- The outbound inspector and the OpenCode Go card no longer name an `npx`
+  command on a Mac that has no `npx`.
+- Sync service: its pages tell Cloudflare not to add a statistics script. The
+  pages had blocked it, so it never ran.
+- For people who run their own Worker: `SIGN_IN_ORIGIN` gives sign-ins at several
+  addresses one return address, `PAGES_ORIGIN` does the same for the pages, and
+  codes can be sent with Cloudflare Email Service. Without them nothing changes.
+- The Mac app installs with a shorter line,
+  `curl -fsSL https://burnrings.com/install.sh | sh`. The website serves a copy
+  of `install.sh` from the latest release. The long address keeps working.
 
 ### Fixed
 
-- A stack of accounts stays one stack when it is moved. If cards that don't show
-  lay between, moving it could split it in two. Accounts of one source that are
-  put side by side again stack again.
-- In the overview, "Cache saved" was cut short with room to spare, and a long
-  plan payback line ran past the edge of its card. That line now wraps.
+- Adding a second Claude Code account in the Mac app no longer has Claude asked
+  for its limits. The figures Claude Code leaves in the account's folder are
+  read. An account added with 1.5.0 or 1.5.1 is still asked until you empty
+  **Claude Code executable** under **Sources**.
+- OpenCode installs, updates and starts nothing while it is asked for its limits.
+  Its plugins and MCP servers from the settings were loaded for each question.
 - The built-in price list knows the current Claude models. BurnBoard and the
   reports use no other list, so usage of those models had no API value there.
   Claude Haiku 5.5 was listed at twelve times its price, and long prompts of
@@ -99,52 +117,8 @@ the version links below resolve once their tags are pushed.
   on the computer. What other computers used gets its value once the sync service
   has this version too. It needs no migration, see
   [Adding model names](docs/cloud-sync.md#adding-model-names).
-- OpenCode installs, updates and starts nothing while it is asked for its limits.
-  Its plugins and MCP servers from the settings were loaded for each question.
-- Adding a second Claude Code account in the Mac app no longer has Claude asked
-  for its limits. The figures Claude Code leaves in the account's folder are
-  read. An account added with 1.5.0 or 1.5.1 is still asked until you empty
-  **Claude Code executable** under **Sources**.
-- An older Fable limit on a current Claude card no longer counts as a source that
-  needs attention.
-- An older Fable limit no longer looks as current as the Claude card it is on.
-  Its ring is dimmed, its number grey with a small clock, and the card says how
-  old it is. Where Fable stands for the whole plan, the menu bar, the sidebar,
-  the notch and the widget mark it as old too.
-- After an update in Terminal, **General** no longer names the version before as
-  the latest release.
-
-- The dot beside the burn rate kept the whole window busy while it was open,
-  which made other animations stutter.
-- A tool signed in to while the window shows no ring gets its ring about a
-  minute later at most, not two. The Mac app now reads each round shortly after
-  the collector has finished it.
-- A Mac started without a network shows its rings within about a minute of
-  getting one. Before, the wait could grow to half an hour.
-- A source switched off in **Sources** keeps its line until the page is closed,
-  so the same switch turns it on again. While it is read, its card says so
-  instead of "Not set up".
-- "Collector is starting…" no longer comes back for a minute once Node.js was
-  installed or the collector was restarted.
-- A tool's card no longer goes missing, for up to a minute, when its first
-  reading arrives just as the window asks for the cards.
 - Tokens of a model without a known price show "—" as their API value and cache
   savings, not $0.00.
-- While collection is paused, the overview no longer says that no reset is
-  scheduled and every plan has room.
-
-- Sync & Privacy said "Not synced yet" on a Mac that had just signed in and was
-  in sync. The page now follows what the collector does by itself.
-- While the app is in front, the rings and usage of a computer that has just
-  signed in or was removed show within about two minutes. It took up to fifteen.
-- Overview no longer falls back from **All devices** to this Mac's own figures
-  for a minute when two parts of the app ask for the costs at once.
-- NextReset lists a limit whose reading is old too, as Overview does. Claude was
-  missing there until Claude Code had replied once.
-- A first start no longer says "1 needs attention" when nothing is wrong.
-  BurnRings doesn't ask Claude Code by itself, and can't ask Kimi Code once its
-  sign-in has run out, so their figures grow old. Clock and hint are grey then,
-  also in the menu bar, the notch, the widget and on the web page.
 - `install.sh` goes on where the line broke, or starts that file again where the
   server can't. One break during a download ended it, with the words that
   BurnRings was not installed, even when the app was in place and only its
@@ -161,9 +135,50 @@ the version links below resolve once their tags are pushed.
 - An update asked for from a copy that was never moved out of Downloads says to
   quit BurnRings and move it to Applications first. It named a hidden folder and
   sent people to download the app again, which doesn't help.
+- After an update in Terminal, **General** no longer names the version before as
+  the latest release.
+- A first start no longer says "1 needs attention" when nothing is wrong.
+  BurnRings doesn't ask Claude Code by itself, and can't ask Kimi Code once its
+  sign-in has run out, so their figures grow old. Clock and hint are grey then,
+  also in the menu bar, the notch, the widget and on the web page.
+- NextReset lists a limit whose reading is old too, as Overview does. Claude was
+  missing there until Claude Code had replied once.
+- A Mac started without a network shows its rings within about a minute of
+  getting one. Before, the wait could grow to half an hour.
+- A tool signed in to while the window shows no ring gets its ring about a
+  minute later at most, not two. The Mac app now reads each round shortly after
+  the collector has finished it.
+- A tool's card no longer goes missing, for up to a minute, when its first
+  reading arrives just as the window asks for the cards.
+- "Collector is starting…" no longer comes back for a minute once Node.js was
+  installed or the collector was restarted.
+- A source switched off in **Sources** keeps its line until the page is closed,
+  so the same switch turns it on again. While it is read, its card says so
+  instead of "Not set up".
+- An older Fable limit on a current Claude card no longer counts as a source that
+  needs attention.
+- An older Fable limit no longer looks as current as the Claude card it is on.
+  Its ring is dimmed, its number grey with a small clock, and the card says how
+  old it is. Where Fable stands for the whole plan, the menu bar, the sidebar,
+  the notch and the widget mark it as old too.
+- While collection is paused, the overview no longer says that no reset is
+  scheduled and every plan has room.
+- The dot beside the burn rate kept the whole window busy while it was open,
+  which made other animations stutter.
+- A stack of accounts stays one stack when it is moved. If cards that don't show
+  lay between, moving it could split it in two. Accounts of one source that are
+  put side by side again stack again.
+- In the overview, "Cache saved" was cut short with room to spare, and a long
+  plan payback line ran past the edge of its card. That line now wraps.
 - The network mode of the first start has one name in every language. Its button
   under **Sync & Privacy** had another one in Chinese, Japanese, Korean and
   Arabic.
+- Sync & Privacy said "Not synced yet" on a Mac that had just signed in and was
+  in sync. The page now follows what the collector does by itself.
+- While the app is in front, the rings and usage of a computer that has just
+  signed in or was removed show within about two minutes. It took up to fifteen.
+- Overview no longer falls back from **All devices** to this Mac's own figures
+  for a minute when two parts of the app ask for the costs at once.
 - An upload the network cut off goes on with the first contact after it. The
   page said "Last synced" while the rest waited for up to fifteen minutes.
 - Opened right after launch, Sync & Privacy said that Cloud Sync is not

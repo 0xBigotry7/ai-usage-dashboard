@@ -188,7 +188,7 @@ Local private state:
 | `~/.usage-hub/local-key` | The [key](security.md#network-boundaries) the Mac app needs to change the sync, the plan costs or Claude Code's settings. If it is missing, the collector makes a new one; mode `0600` |
 | `~/.usage-hub/league-history/` | Optional daily counters, session fingerprints, the last local report and older Codex archive counts |
 | `~/.usage-hub/view-code` | Optional hosted viewer code; mode `0600` |
-| `~/.usage-hub/desktop-connections.json` | Written by the macOS app: which sources are on, how each is read, folders, keys entered in the app (in plain text), the widget's language; mode `0600` |
+| `~/.usage-hub/desktop-connections.json` | Written by the macOS app: which sources are on, how each is read, folders, keys entered in the app (in plain text), the widget's language and the accounts it leaves out; mode `0600` |
 
 ### Codex
 

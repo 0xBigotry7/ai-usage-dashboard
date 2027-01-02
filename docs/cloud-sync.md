@@ -323,7 +323,7 @@ wrangler d1 execute ai-usage-league --config league/wrangler.local.jsonc --remot
 
 Apply [0004_sync_grok_source.sql](../league/migrations/0004_sync_grok_source.sql) **as one transaction, after 0003 and before deploying the Worker** that accepts `grok`. It rebuilds `sync_daily_usage` with the wider constraint, copies every row and creates the index and the four `sync_day_*` triggers again. Day versions and rollups are kept, so clients do not pull their history again. Compare the row count before and after. A database created from the current `sync.sql` already accepts `grok`.
 
-Clients and service can be updated in either order. `GET /v1/sync/pull` takes `sources`, the comma-separated sources the client knows, and answers with the `sources` the service accepts. Without the parameter it leaves out Grok Build rows, which older clients would refuse. Such a client therefore shows a smaller merged total than the device totals and the League, which count every source. Rolling back is not free once Grok Build rows are stored: the previous Worker returns them to every client, older clients then reject the whole pull, and publishing an account that has them fails. Prefer a fix that keeps the `sources` handling, or remove the `grok` rows first.
+Clients and service can be updated in either order. `GET /v1/sync/pull` takes `sources`, the comma-separated sources the client knows, and answers with the `sources` the service accepts. Without the parameter it leaves out Grok Build rows, which older clients would refuse. Such a client therefore shows a smaller merged total than the device totals and BurnBoard, which count every source. Rolling back is not free once Grok Build rows are stored: the previous Worker returns them to every client, older clients then reject the whole pull, and publishing an account that has them fails. Prefer a fix that keeps the `sources` handling, or remove the `grok` rows first.
 
 ### Adding model names
 
@@ -333,7 +333,7 @@ Clients and service can be updated in either order. `GET /v1/sync/pull` takes `n
 
 A new name goes into `laterNames` in [stats.mjs](../collector/league/stats.mjs), never into the list above it. List only names that the vendor publishes. A name with something around it, such as `openai/gpt-6.3-astra`, is sent only if it is in the price list.
 
-Rolling back the Worker is not free once names are stored. For each day that changes after that, the version before returns their rows to every client and refuses to publish a score. The clients then keep the totals they have and report "Incomplete daily snapshot", and the League keeps its last score. Deploy the earlier Worker first, then delete these rows:
+Rolling back the Worker is not free once names are stored. For each day that changes after that, the version before returns their rows to every client and refuses to publish a score. The clients then keep the totals they have and report "Incomplete daily snapshot", and BurnBoard keeps its last score. Deploy the earlier Worker first, then delete these rows:
 
 ```sql
 DELETE FROM sync_daily_usage WHERE model LIKE 'other:%';

@@ -186,10 +186,13 @@ policy asks the same vendors. See [configuration](configuration.md).
 - The local API asks for no password. Every program on the computer, another
   user's included, can read what the dashboard shows from it: usage, token
   totals by model, the computer's name and, in `/api/sources`, local paths.
-  Such a program can also save a Muse reading, start a League scan and erase
-  the kept League history by sending the headers the pages send. File modes protect the keys and the
-  history database, not this port; on a computer shared with people who should
-  not see the figures, do not run the collector.
+  Such a program can also change a few things, by sending what the pages send:
+  save a Muse reading, turn BurnBoard's downloads on or off, start a BurnBoard
+  scan and erase the kept BurnBoard history. Without `USAGE_HUB_FLEET_SECRET`, or
+  while the Mac app is not in **Cloud Sync** mode, it can also hand in figures as
+  if from another machine. File modes protect the keys and the history database,
+  not this port; on a computer shared with people who should not see the figures,
+  do not run the collector.
 - Changing the sync, its account, the plan costs or BurnRings' line in Claude
   Code's settings needs a key. The collector makes it once and keeps it in
   `~/.usage-hub/local-key`, a file that only you can open, in a folder that only

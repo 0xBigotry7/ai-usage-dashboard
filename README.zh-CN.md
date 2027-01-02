@@ -6,7 +6,7 @@
   <h3>活干到一半，AI 额度说没就没？</h3>
 
   <p>订了好几个 AI 套餐，却说不清每个还剩多少、什么时候重置。<br />
-  <strong>BurnRings 是一块装在你电脑上的只读额度表，每个套餐的余量和重置时间一眼看清</strong>，在 Mac 菜单栏、刘海或浏览器里都能看。</p>
+  <strong>BurnRings 是一块装在你电脑上的额度表，每个套餐的余量和重置时间一眼看清</strong>，在 Mac 菜单栏、刘海或浏览器里都能看。</p>
 
   <p><sub><a href="README.md">English</a> · <strong>简体中文</strong></sub></p>
 </div>
@@ -20,17 +20,19 @@
   <sub><em>BurnRings macOS 应用离线演示模式（图中数据均为虚构）。</em></sub>
 </p>
 
-- **撞墙之前先看见。** 每个限额一个圆环，画的是还剩多少；低于你设的提醒线，卡片就会给出警示。Mac 应用还可以发通知。
+- **撞墙之前先看见。** 每个限额一个圆环，画的是还剩多少；低于你设的告警线，卡片就会给出警示。Mac 应用还可以发通知。
 - **知道什么时候回血。** 每个套餐都有重置倒计时，接下来的重置排在一张日历里。
-- **只看不碰。** 不是代理，也不是网关，不会夹在你的工具和模型之间。没有遥测，提示词内容不保存、不上传，[会发出去的数据可以自己先查](#隐私与可验证透明)。
+- **只看不碰，只有一处例外。** Claude Code 要是还没有状态行，Mac 应用会在它的设置里[加上一行](docs/configuration.md#claude-keep-current)，让 Claude 圆环保持最新。加之前先告诉你，点「撤销」就拿掉。BurnRings 不是代理，也不是网关，不会夹在你的工具和模型之间。没有遥测，提示词内容不保存、不上传，[会发出去的数据可以自己先查](#隐私与可验证透明)。
 
 支持 **Claude Code、OpenAI Codex、Grok Build、Antigravity、Kimi Code、GitHub Copilot、OpenCode Go** 和按量付费余额（[完整列表](#支持的来源)）。
 
 ```bash
-npx burnrings@latest menubar
+curl -fsSL https://burnrings.com/install.sh | sh
 ```
 
-<sub>需要 Apple 芯片的 Mac 和 macOS 14+。这条命令需要 Node.js 22.13+；[没有也行](#1-原生-macos-应用apple-芯片推荐)，应用会自己准备一份。免费，MIT 开源，目前是 ad-hoc 签名（[签名说明](docs/macos-release.md)）。Linux 或其他 Mac 上运行 `npx burnrings@latest`，在浏览器里看同样的圆环（[快速开始](#快速开始)）。</sub>
+应用打开后是一个窗口。菜单栏图标和刘海面板一开始是关的，在「设置 › 显示」里打开。
+
+<sub>只要是 Apple 芯片的 Mac、macOS 14+，不用先装别的。已有 Node.js 22.13+ 时，`npx burnrings@latest menubar` 装的是同一个应用。Linux 或其他 Mac 上运行 `npx burnrings@latest`，在浏览器里看同样的圆环（[快速开始](#快速开始)）。免费，MIT 开源，目前是 ad-hoc 签名（[签名说明](docs/macos-release.md)）。</sub>
 
 <div align="center">
   <p>
@@ -82,21 +84,21 @@ npx burnrings@latest menubar
 
 ### 1. 原生 macOS 应用（Apple 芯片推荐）
 
-需要 **macOS 14+**。这台 Mac 已有 Node.js 22.13+ 时：
+需要 **macOS 14+**。一行命令装好并打开应用，有没有装过 Node.js 都行：
+
+```bash
+curl -fsSL https://burnrings.com/install.sh | sh
+```
+
+这个地址给出的是 [`install.sh`](install.sh) 的副本。脚本下载最新发布版，校验 SHA-256，把应用放进 `/Applications`（或 `~/Applications`）。卸载时，要是给 Claude Code 加过那一行，先在「来源」里点「撤销」，再运行 `curl -fsSL https://burnrings.com/install.sh | sh -s -- --uninstall`，应用和它的 Node.js 都会删掉（加 `--purge` 会同时删除设置和历史）。
+
+这台 Mac 已有 Node.js 22.13+ 时，也可以这样装同一个应用：
 
 ```bash
 npx burnrings@latest menubar
 ```
 
 若 `/Applications` 中已安装应用会直接打开，否则自动在 `~/Applications` 安装或升级；也可以直接从 [GitHub Releases](https://github.com/0xBigotry7/burnrings/releases) 下载 `.zip`。发布包使用 ad-hoc 签名，所以下载的那份第一次打开会被 macOS 拦下；按[这几步](apps/macos-menu-bar/README.zh-CN.md#下载应用)点过即可。
-
-**这台 Mac 没装 Node.js？** 用一行命令安装同一个应用：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/0xBigotry7/burnrings/main/install.sh | sh
-```
-
-[`install.sh`](install.sh) 下载最新发布版，校验 SHA-256，把应用放进 `/Applications`（或 `~/Applications`）。卸载应用和它的 Node.js：`curl -fsSL …/install.sh | sh -s -- --uninstall`（加 `--purge` 会同时删除设置和历史）。
 
 无论用哪种方式安装，应用都要靠 Node.js 读取用量。这台 Mac 没有或版本太旧时，应用会在第一次启动时自动从 nodejs.org 下载官方 Node.js 24（28 MB），校验 SHA-256，放在 `~/.usage-hub/node` 只给自己用：不用点击，不要密码，不改 `PATH`，也不改 shell 配置。总览页会显示下载进度。选择了「纯净本地」或没有联网时，会先用一个按钮询问。你自己装了 Node.js 22.13+ 时总是优先使用，之后才装也一样。
 
@@ -175,7 +177,7 @@ BurnRings 坚持**本地优先**：除非使用云端同步，读数和历史都
 
 两种联网模式都会向本机已有工具及你配置过的来源的服务商发送额度请求。可在「设置 › 同步与隐私」关闭「允许查询服务商额度」。离开云模式会关闭自动同步、额度共享和自动上榜，已上传数据不会被删除。没有 Mac 隐私策略的独立 CLI 同样会查找这些工具，可能访问服务商；设置 `USAGE_HUB_AUTO_DISCOVERY=0` 即不再查找。详见[配置指南](docs/configuration.md)。
 
-- **出站预览**可在「设置 › 同步与隐私 › 查看出站数据」或 `npx burnrings inspect-outbound --json` 查看同步目标、请求样本和各批次字节数。预览仅覆盖相应的同步操作。
+- **外发预览**可在「设置 › 同步与隐私 › 检查外发数据」或 `npx burnrings inspect-outbound --json` 查看同步目标、请求样本和各批次字节数。预览仅覆盖相应的同步操作。
 - **纯本机回环采集器。** 仅绑定 `127.0.0.1:4317`，拦截非本机 `Host` 头并对敏感路由校验 `Origin` / `Sec-Fetch-Site`（`collector/server.mjs`），无任何遥测埋点。*（本机回环接口不设密码；共用多用户电脑请先阅读[本机 API 访问边界](docs/security.md#network-boundaries)。）*
 - **登录留在各家工具里。** Grok Build、Antigravity 和 OpenCode 通过各自的命令行查询，查询时不会让它们自动更新。Codex、Kimi Code 的登录和 OpenCode 保存的 Go Key 从这些工具自己的存放位置读取，只发送给对应的服务商；Go Key 只有在 OpenCode 自己报告不了套餐时才会发送。BurnRings 从不续期、改写、复制或上传它们。不发提示词、不消耗额度。只有你[主动选择](docs/configuration.md#subscription-quota-opt-in)时才会用到 Claude 的登录。
 - **本地密钥**保存在仅自己可读的私有文件中，向指定的服务商认证时使用。请妥善保管 `~/.usage-hub/env`、`desktop-connections.json` 和 `cloud-sync.json`。
@@ -186,7 +188,7 @@ BurnRings 坚持**本地优先**：除非使用云端同步，读数和历史都
 
 ## macOS 应用
 
-Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口与内嵌网页中统一支持**跟随系统 / 明亮浅色 / 暗夜深色**三种主题。
+Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口与内嵌网页中统一支持**跟随系统 / 浅色 / 深色**三种主题。
 
 ### 卡片只画会让你停工的限额
 
@@ -203,12 +205,12 @@ Mac 应用内置本地采集器、崩溃自动拉起，并在所有原生窗口�
   <img src="docs/images/zh-Hans/notch-panel.png" alt="BurnRings 刘海面板展开：五张额度卡片与下方按量付费余额条" width="880">
 </p>
 
-把光标停在 MacBook 刘海区域即可丝滑落下所有卡片，即使其他应用处于全屏模式也能随时瞄一眼；收起时支持在刘海两侧轮播关键额度。无刘海屏幕也有独立顶部停靠选项。在「设置 › 显示 › 刘海面板」开启。
+把光标停在 MacBook 刘海区域即可丝滑落下所有卡片，即使其他应用处于全屏模式也能随时瞄一眼；收起时支持在刘海两侧轮播关键额度。无刘海屏幕也有独立顶部停靠选项。一开始是关的，在「设置 › 显示 › 菜单栏与刘海」里打开。
 
 ### 每个来源独立详情、Token 用量与历史趋势
 
 <p align="center">
-  <img src="docs/images/zh-Hans/source-detail.png" alt="Claude Code 详情页：表盘、每道限额与重置时间、七日趋势和今日 Token" width="880">
+  <img src="docs/images/zh-Hans/source-detail.png" alt="Claude Code 详情页：表盘、每道限额与重置时间、卡片显示在哪里，以及七日趋势" width="880">
 </p>
 
 左侧边栏涵盖**总览**、各**服务商详情**、**按量付费**、**历史趋势**、**NextReset**、**BurnBoard** 与**设置**。
